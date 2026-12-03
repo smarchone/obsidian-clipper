@@ -3,6 +3,7 @@ import { Template, Property, PromptVariable } from '../types/types';
 import { incrementStat, addHistoryEntry, getClipHistory } from '../utils/storage-utils';
 import { generateFrontmatter, saveToObsidian } from '../utils/obsidian-note-creator';
 import { extractPageContent, initializePageContent } from '../utils/content-extractor';
+import { isYoutubeVideoUrl } from '../utils/youtube';
 import { compileTemplate } from '../utils/template-compiler';
 import { initializeIcons, getPropertyTypeIcon } from '../icons/icons';
 import { findMatchingTemplate, initializeTriggers } from '../utils/triggers';
@@ -109,20 +110,43 @@ async function getCurrentTabInfo(): Promise<{ url: string; title?: string }> {
 	}
 }
 
+// YouTube only: whether clips include the transcript. Remembered between clips.
+let includeYoutubeTranscript = false;
+
 // Memoize extractPageContent with URL-sensitive key
 const memoizedExtractPageContent = memoizeWithExpiration(
 	async (tabId: number) => {
 		await getTabInfo(tabId);
-		return extractPageContent(tabId);
+		return extractPageContent(tabId, { includeTranscript: includeYoutubeTranscript });
 	},
 	{
 		expirationMs: 5000,
 		keyFn: async (tabId: number) => {
 			const tab = await getTabInfo(tabId);
-			return `${tabId}-${tab.url}`;
+			return `${tabId}-${tab.url}-${includeYoutubeTranscript}`;
 		}
 	}
 );
+
+// The "Include transcript" checkbox, shown on YouTube videos only.
+async function setupYoutubeTranscriptToggle() {
+	const checkbox = document.getElementById('include-transcript') as HTMLInputElement | null;
+	if (!checkbox) return;
+	includeYoutubeTranscript = (await getLocalStorage('includeYoutubeTranscript')) === true;
+	checkbox.checked = includeYoutubeTranscript;
+	checkbox.addEventListener('change', () => {
+		includeYoutubeTranscript = checkbox.checked;
+		setLocalStorage('includeYoutubeTranscript', includeYoutubeTranscript);
+		if (currentTabId !== undefined) {
+			refreshFields(currentTabId, { checkTemplateTriggers: false, rebuildSkeleton: false });
+		}
+	});
+}
+
+function updateYoutubeTranscriptToggle(url: string) {
+	const container = document.getElementById('youtube-transcript-toggle');
+	if (container) container.style.display = isYoutubeVideoUrl(url) ? '' : 'none';
+}
 
 // Width is used to update the note name field height
 let previousWidth = window.innerWidth;
@@ -400,6 +424,8 @@ document.addEventListener('DOMContentLoaded', async function() {
 						showVariables();
 					});
 				}
+
+				await setupYoutubeTranscriptToggle();
 
 				// Initial content load
 				await refreshFields(currentTabId);
@@ -683,6 +709,7 @@ async function refreshFields(tabId: number, { checkTemplateTriggers = true, rebu
 			showError('pageCannotBeClipped');
 			return;
 		}
+		updateYoutubeTranscriptToggle(tab.url);
 
 		// Start content extraction (don't await yet)
 		const extractionPromise = memoizedExtractPageContent(tabId);

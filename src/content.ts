@@ -12,6 +12,7 @@ import { saveFile } from './utils/file-utils';
 import { debugLog } from './utils/debug';
 import { updateSidebarWidth, addResizeHandle, cleanupResizeHandlers } from './utils/iframe-resize';
 import { parseForClip } from './utils/clip-utils';
+import { isYoutubeVideoUrl, getYoutubeDescription, getYoutubeAskChatHtml, stripYoutubeTranscript } from './utils/youtube';
 
 declare global {
 	interface Window {
@@ -213,19 +214,41 @@ declare global {
 					selectedHtml = serializeChildren(div);
 				}
 
+				const isYoutube = isYoutubeVideoUrl(document.URL);
+				// On YouTube the transcript is optional: when the popup leaves it
+				// out, skip the transcript fetch and drop any transcript Defuddle
+				// read from an open transcript panel.
+				const skipTranscript = isYoutube && request.includeTranscript === false;
+				// Read the Ask chat and description before Defuddle, which can
+				// open YouTube panels while looking for a transcript.
+				const youtubeAskChat = isYoutube ? getYoutubeAskChatHtml(document, document.URL) : '';
+				const youtubeDescription = isYoutube ? getYoutubeDescription(document, document.URL) : '';
+
 				// Use parseAsync to ensure async variables like {{transcript}} are available.
 				// If it hangs (e.g. another extension has corrupted fetch), fall back to sync parse.
 				const defuddle = new Defuddle(document, { url: document.URL });
 				const parseTimeout = new Promise<never>((_, reject) =>
 					setTimeout(() => reject(new Error('parseAsync timeout')), 8000)
 				);
-				const defuddled = await Promise.race([defuddle.parseAsync(), parseTimeout])
-					.catch(() => defuddle.parse());
+				const defuddled = skipTranscript
+					? defuddle.parse()
+					: await Promise.race([defuddle.parseAsync(), parseTimeout])
+						.catch(() => defuddle.parse());
 				// Defuddle reads the stamps but leaves them on the page.
 				clearShadowStamps(document);
 				const extractedContent: { [key: string]: string } = {
 					...defuddled.variables,
 				};
+				if (isYoutube) {
+					if (skipTranscript) {
+						delete extractedContent.transcript;
+						defuddled.content = stripYoutubeTranscript(defuddled.content);
+					}
+					extractedContent.videoDescription = youtubeDescription;
+					extractedContent.askChat = youtubeAskChat
+						? createMarkdownContent(youtubeAskChat, document.URL).trim()
+						: '';
+				}
 
 				// Create a new DOMParser
 				const parser = new DOMParser();

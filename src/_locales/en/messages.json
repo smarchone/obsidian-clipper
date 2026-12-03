@@ -983,6 +983,9 @@
 	"showPageVariables": {
 		"message": "Show page variables"
 	},
+	"includeTranscript": {
+		"message": "Include transcript"
+	},
 	"silentOpen": {
 		"message": "Save clipped note without opening it"
 	},
