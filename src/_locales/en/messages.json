@@ -983,6 +983,27 @@
 	"showPageVariables": {
 		"message": "Show page variables"
 	},
+	"recipes": {
+		"message": "Recipes"
+	},
+	"newRecipe": {
+		"message": "New recipe"
+	},
+	"recipesDescription": {
+		"message": "A recipe says how to clip one site: which pages it matches, which part of the page to read, and what to leave out. Its result fills a template variable, such as <strong>{{askChat}}</strong>. A recipe with question and answer turns clips a conversation."
+	},
+	"recipeInvalidJson": {
+		"message": "This is not valid JSON."
+	},
+	"recipeDeleteConfirm": {
+		"message": "Delete the recipe \"$1\"?"
+	},
+	"recipesImported": {
+		"message": "Imported $1 recipe(s)."
+	},
+	"recipesImportFailed": {
+		"message": "Could not import recipes: $1"
+	},
 	"includeTranscript": {
 		"message": "Include transcript"
 	},

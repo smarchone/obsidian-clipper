@@ -2,8 +2,9 @@ import { updateUrl } from '../utils/routing';
 import { generalSettings } from '../utils/storage-utils';
 import { updatePromptContextVisibility } from './interpreter-settings';
 import { initializePropertyTypesManager } from './property-types-manager';
+import { initializeRecipesSettings } from './recipes-settings';
 
-export type SettingsSection = 'general' | 'properties' | 'highlighter' | 'interpreter' | 'reader' | 'templates';
+export type SettingsSection = 'general' | 'properties' | 'highlighter' | 'interpreter' | 'reader' | 'recipes' | 'templates';
 
 export function showSettingsSection(section: SettingsSection, templateId?: string): void {
 	const sections = document.querySelectorAll('.settings-section');
@@ -26,6 +27,10 @@ export function showSettingsSection(section: SettingsSection, templateId?: strin
 
 	if (section === 'properties') {
 		initializePropertyTypesManager();
+	}
+
+	if (section === 'recipes') {
+		initializeRecipesSettings().catch(error => console.error('Error loading recipes:', error));
 	}
 
 	if (section === 'templates') {
@@ -76,8 +81,9 @@ export function initializeSidebar(): void {
 				|| section === 'properties'
 				|| section === 'highlighter'
 				|| section === 'interpreter'
-				|| section === 'reader') {
-				showSettingsSection(section as 'general' | 'properties' | 'highlighter' | 'interpreter' | 'reader');
+				|| section === 'reader'
+				|| section === 'recipes') {
+				showSettingsSection(section);
 			}
 			if (settingsContainer) {
 				settingsContainer.classList.remove('sidebar-open');
