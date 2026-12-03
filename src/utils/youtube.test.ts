@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
 import { describe, test, expect } from 'vitest';
-import { readFileSync } from 'fs';
-import { join } from 'path';
-import { createMarkdownContent } from 'defuddle/full';
-import { isYoutubeVideoUrl, getYoutubeDescription, stripYoutubeTranscript, getYoutubeAskChatHtml } from './youtube';
+import { isYoutubeVideoUrl, getYoutubeDescription, stripYoutubeTranscript } from './youtube';
 
 function docFrom(html: string): Document {
 	return new DOMParser().parseFromString(html, 'text/html');
@@ -57,36 +54,5 @@ describe('stripYoutubeTranscript', () => {
 	test('leaves content without a transcript unchanged', () => {
 		const html = '<p>Description only</p>';
 		expect(stripYoutubeTranscript(html)).toBe(html);
-	});
-});
-
-describe('getYoutubeAskChatHtml', () => {
-	const url = 'https://www.youtube.com/watch?v=abc';
-	const panelHtml = readFileSync(join(__dirname, 'fixtures/youtube-ask-panel.html'), 'utf8');
-
-	test('returns empty when the Ask panel was never opened', () => {
-		expect(getYoutubeAskChatHtml(docFrom('<p>x</p>'), url)).toBe('');
-	});
-
-	test('returns empty when the panel holds no conversation yet', () => {
-		const doc = docFrom('<ytd-engagement-panel-section-list-renderer target-id="PAyouchat"><yt-suggested-prompt-view-model>Quiz me</yt-suggested-prompt-view-model></ytd-engagement-panel-section-list-renderer>');
-		expect(getYoutubeAskChatHtml(doc, url)).toBe('');
-	});
-
-	test('keeps questions and answers in order and drops the controls', () => {
-		const md = createMarkdownContent(getYoutubeAskChatHtml(docFrom(panelHtml), url), url);
-		const order = ['**You:** Summarize the video', 'George Fraser', 'AGENTS Schema', '**You:** give me executive summary', 'Executive Takeaways', 'For the CEO'];
-		const positions = order.map(text => md.indexOf(text));
-		expect(positions.every(p => p >= 0)).toBe(true);
-		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-		for (const noise of ['Quiz me', 'What is the AGENTS schema?', 'AI can make mistakes', 'Ask a question', 'Thumbs up', 'Ask about this video']) {
-			expect(md).not.toContain(noise);
-		}
-	});
-
-	test('turns timestamps into links into the video', () => {
-		const md = createMarkdownContent(getYoutubeAskChatHtml(docFrom(panelHtml), url), url);
-		expect(md).toContain('[0:54](https://www.youtube.com/watch?v=abc&t=54s)');
-		expect(md).toContain('[1:05](https://www.youtube.com/watch?v=abc&t=65s)');
 	});
 });

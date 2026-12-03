@@ -12,7 +12,9 @@ import { saveFile } from './utils/file-utils';
 import { debugLog } from './utils/debug';
 import { updateSidebarWidth, addResizeHandle, cleanupResizeHandlers } from './utils/iframe-resize';
 import { parseForClip } from './utils/clip-utils';
-import { isYoutubeVideoUrl, getYoutubeDescription, getYoutubeAskChatHtml, stripYoutubeTranscript } from './utils/youtube';
+import { isYoutubeVideoUrl, getYoutubeDescription, stripYoutubeTranscript } from './utils/youtube';
+import { runRecipes, mergeRecipeVariables } from './utils/recipes';
+import { loadRecipes } from './utils/recipe-storage';
 
 declare global {
 	interface Window {
@@ -219,9 +221,15 @@ declare global {
 				// out, skip the transcript fetch and drop any transcript Defuddle
 				// read from an open transcript panel.
 				const skipTranscript = isYoutube && request.includeTranscript === false;
-				// Read the Ask chat and description before Defuddle, which can
-				// open YouTube panels while looking for a transcript.
-				const youtubeAskChat = isYoutube ? getYoutubeAskChatHtml(document, document.URL) : '';
+				// Run site recipes and read the description before Defuddle, which
+				// can change the page (it opens YouTube panels looking for a
+				// transcript). A failure to load recipes must not stop the clip.
+				const recipeVariables = await loadRecipes()
+					.then(recipes => runRecipes(recipes, document, document.URL, html => createMarkdownContent(html, document.URL)))
+					.catch((error) => {
+						console.error('[Obsidian Clipper] Recipes failed:', error);
+						return {} as Record<string, string>;
+					});
 				const youtubeDescription = isYoutube ? getYoutubeDescription(document, document.URL) : '';
 
 				// Use parseAsync to ensure async variables like {{transcript}} are available.
@@ -245,10 +253,8 @@ declare global {
 						defuddled.content = stripYoutubeTranscript(defuddled.content);
 					}
 					extractedContent.videoDescription = youtubeDescription;
-					extractedContent.askChat = youtubeAskChat
-						? createMarkdownContent(youtubeAskChat, document.URL).trim()
-						: '';
 				}
+				mergeRecipeVariables(extractedContent, recipeVariables);
 
 				// Create a new DOMParser
 				const parser = new DOMParser();
