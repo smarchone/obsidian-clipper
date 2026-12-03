@@ -22,6 +22,15 @@ export interface RecipeLink {
 	// (an attribute of the matched element). Relative results resolve
 	// against the page URL.
 	href: string;
+	// Link text, with the same placeholders. Defaults to the element's text.
+	text?: string;
+}
+
+export interface RecipeCodeBlock {
+	// Element wrapping one code block, with its label, copy button and so on.
+	selector: string;
+	// Element inside it naming the language, e.g. "bash". Optional.
+	language?: string;
 }
 
 export interface Recipe {
@@ -37,6 +46,8 @@ export interface Recipe {
 	// Elements to drop before reading.
 	remove?: string[];
 	links?: RecipeLink[];
+	// Code blocks to reduce to their code, keeping the language.
+	codeBlocks?: RecipeCodeBlock[];
 	// When present, the recipe reads a conversation.
 	turns?: RecipeTurn[];
 	// How a conversation is laid out in Markdown. Default "bold".
@@ -58,6 +69,33 @@ export const DEFAULT_RECIPES: Recipe[] = [
 		links: [
 			{ selector: 'a[data-time]', href: 'https://www.youtube.com/watch?v={{param:v}}&t={{attr:data-time}}s' },
 		],
+		format: 'bold',
+	},
+	{
+		id: 'google-ai-mode',
+		name: 'Google AI Mode',
+		enabled: true,
+		// AI Mode is Google Search with udm=50; share.google links redirect there.
+		triggers: ['/^https:\\/\\/www\\.google\\.[a-z.]+\\/search\\?(.*&)?udm=50(&|$)/'],
+		// Replaces {{content}}, which is otherwise a jumble of the whole page.
+		variable: 'content',
+		root: '[role="main"]',
+		turns: [
+			// The question text sits next to a "You said:" heading, whose wording
+			// depends on the interface language.
+			{ selector: '[data-scope-id="turn"] h2 + div > div:last-child', role: 'question', label: 'You' },
+			{ selector: '[data-subtree="aimc"]', role: 'answer', label: 'AI Mode' },
+		],
+		// Source chips hold an empty link named by aria-label.
+		links: [
+			{ selector: '[data-suuid] a[aria-label][href]', href: '{{attr:href}}', text: '{{attr:aria-label}}' },
+		],
+		codeBlocks: [
+			{ selector: '.aiModeUiCodeBlock__Container', language: '.GlO4G' },
+		],
+		// Google marks what should not be copied (the "AI Mode reply for"
+		// heading, the sources panel) with data-ignore-copy.
+		remove: ['[data-ignore-copy]', '[data-skip-highlighting]', '[data-xid="Gd7Hsc"]', 'button', '[role="button"]', 'svg', 'img'],
 		format: 'bold',
 	},
 ];
@@ -88,7 +126,10 @@ export function validateRecipe(recipe: unknown): string[] {
 	if (!r.variable || !VARIABLE_NAME.test(r.variable)) {
 		errors.push('"variable" must be a name like askChat (letters, digits, _ or -, starting with a letter).');
 	}
-	const selectors = [r.root, ...(r.remove || []), ...(r.links || []).map(l => l?.selector), ...(r.turns || []).map(t => t?.selector)];
+	const selectors = [
+		r.root, ...(r.remove || []), ...(r.links || []).map(l => l?.selector), ...(r.turns || []).map(t => t?.selector),
+		...(r.codeBlocks || []).flatMap(c => [c?.selector, c?.language]),
+	];
 	for (const selector of selectors) {
 		if (selector === undefined) continue;
 		if (typeof selector !== 'string' || !isValidSelector(selector)) errors.push(`${JSON.stringify(selector)} is not a valid CSS selector.`);
@@ -102,6 +143,9 @@ export function validateRecipe(recipe: unknown): string[] {
 	}
 	if (r.links !== undefined && (!Array.isArray(r.links) || r.links.some(l => !l || typeof l.href !== 'string'))) {
 		errors.push('"links" must be a list of { "selector", "href" } entries.');
+	}
+	if (r.codeBlocks !== undefined && (!Array.isArray(r.codeBlocks) || r.codeBlocks.some(c => !c || typeof c.selector !== 'string'))) {
+		errors.push('"codeBlocks" must be a list of { "selector", "language" } entries.');
 	}
 	if (r.format !== undefined && !['bold', 'headings', 'callouts', 'heading-callout'].includes(r.format)) {
 		errors.push('"format" must be "bold", "headings", "callouts" or "heading-callout".');
@@ -185,7 +229,12 @@ export function runRecipe(recipe: Recipe, doc: Document, url: string, toMarkdown
 	const format = recipe.format || 'bold';
 	const parts: string[] = [];
 	const selector = recipe.turns.map(t => t.selector).join(', ');
-	for (const element of Array.from(root.querySelectorAll(selector))) {
+	// Sort into page order: some DOM implementations return a selector list's
+	// matches grouped by selector.
+	const elements = Array.from(root.querySelectorAll(selector)).sort((a, b) =>
+		a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+	);
+	for (const element of elements) {
 		// An element inside another matched turn belongs to that turn.
 		const parentTurn = element.parentElement?.closest(selector);
 		if (parentTurn && root.contains(parentTurn)) continue;
@@ -206,21 +255,45 @@ export function runRecipe(recipe: Recipe, doc: Document, url: string, toMarkdown
 
 function cleanElement(element: Element, recipe: Recipe, doc: Document, url: string): Element {
 	const clone = element.cloneNode(true) as Element;
-	for (const selector of recipe.remove || []) {
-		clone.querySelectorAll(selector).forEach(el => el.remove());
+	// Code blocks first: their labels and buttons would otherwise be caught
+	// by broad remove rules before the language is read.
+	for (const block of recipe.codeBlocks || []) {
+		clone.querySelectorAll(block.selector).forEach(el => {
+			const code = el.querySelector('pre') || el.querySelector('code');
+			if (!code) return;
+			const pre = doc.createElement('pre');
+			const codeEl = doc.createElement('code');
+			const language = block.language ? el.querySelector(block.language)?.textContent?.trim() : '';
+			if (language) codeEl.setAttribute('data-lang', language);
+			codeEl.textContent = code.textContent || '';
+			pre.appendChild(codeEl);
+			el.replaceWith(pre);
+		});
 	}
+	// Links before remove rules, so a rule can drop what is left around them.
 	for (const link of recipe.links || []) {
 		clone.querySelectorAll(link.selector).forEach(el => {
 			const a = doc.createElement('a');
-			a.setAttribute('href', resolveHref(fillHref(link.href, el, url), url));
-			a.textContent = el.textContent?.trim() || '';
+			a.setAttribute('href', resolveHref(fillTemplate(link.href, el, url, encodeURIComponent), url));
+			a.textContent = (link.text ? fillTemplate(link.text, el, url, s => s) : el.textContent || '').trim();
 			el.replaceWith(a);
 		});
 	}
+	for (const selector of recipe.remove || []) {
+		clone.querySelectorAll(selector).forEach(el => el.remove());
+	}
+	// Elements that only act as headings, e.g. <div role="heading" aria-level="4">.
+	clone.querySelectorAll('[role="heading"]').forEach(el => {
+		if (/^H[1-6]$/.test(el.tagName)) return;
+		const level = Math.min(6, Math.max(1, parseInt(el.getAttribute('aria-level') || '3', 10) || 3));
+		const heading = doc.createElement(`h${level}`);
+		heading.innerHTML = el.innerHTML;
+		el.replaceWith(heading);
+	});
 	return clone;
 }
 
-function fillHref(template: string, element: Element, url: string): string {
+function fillTemplate(template: string, element: Element, url: string, encode: (value: string) => string): string {
 	let params: URLSearchParams;
 	try {
 		params = new URL(url).searchParams;
@@ -229,8 +302,11 @@ function fillHref(template: string, element: Element, url: string): string {
 	}
 	return template.replace(/\{\{(url|param:[^}]+|attr:[^}]+)\}\}/g, (_, key: string) => {
 		if (key === 'url') return url;
-		if (key.startsWith('param:')) return encodeURIComponent(params.get(key.slice(6)) || '');
-		return encodeURIComponent(element.getAttribute(key.slice(5)) || '');
+		if (key.startsWith('param:')) return encode(params.get(key.slice(6)) || '');
+		const name = key.slice(5);
+		const value = element.getAttribute(name) || '';
+		// A whole URL taken from an attribute stays as it is.
+		return name === 'href' || name === 'src' ? value : encode(value);
 	});
 }
 

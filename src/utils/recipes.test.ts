@@ -140,3 +140,60 @@ describe('mergeRecipeVariables', () => {
 		expect(target.content).toBe('new body');
 	});
 });
+
+describe('Google AI Mode recipe', () => {
+	const aiMode = DEFAULT_RECIPES.find(r => r.id === 'google-ai-mode')!;
+	const aiUrl = 'https://www.google.com/search?q=can+Chrome&udm=50&csuir=1';
+	const page = readFileSync(join(__dirname, 'fixtures/google-ai-mode.html'), 'utf8');
+	const expected = readFileSync(join(__dirname, 'fixtures/google-ai-mode.md'), 'utf8').trim();
+	const md = () => runRecipe(aiMode, docFrom(page), aiUrl, html => createMarkdownContent(html, aiUrl));
+
+	test('matches AI Mode searches only', () => {
+		expect(recipeMatches(aiMode, aiUrl)).toBe(true);
+		expect(recipeMatches(aiMode, 'https://www.google.co.uk/search?udm=50&q=x')).toBe(true);
+		expect(recipeMatches(aiMode, 'https://www.google.com/search?q=x')).toBe(false);
+		expect(recipeMatches(aiMode, 'https://www.google.com/search?q=x&udm=500')).toBe(false);
+	});
+
+	test('gives the expected Markdown', () => {
+		expect(md()).toBe(expected);
+	});
+
+	test('keeps turns in order, with sources as links and code blocks intact', () => {
+		const out = md();
+		expect(out.indexOf('**You:** can Chrome DevTools MCP')).toBe(0);
+		expect(out.indexOf('**AI Mode:**')).toBeLessThan(out.indexOf('**You:** can we use AppleScript'));
+		expect(out).toContain('[Chrome for Developers](https://developer.chrome.com/blog/chrome-devtools-mcp)');
+		expect(out).toContain('#### Grouping Tabs');
+		expect(out).toContain('````markdown\n---\nname: triage-tabs');
+		for (const noise of ['You said:', 'AI Mode reply for', '[Highlight start]', 'Good response', 'Use code with caution', 'Copy code', 'Shared', 'Thanks for letting us know']) {
+			expect(out).not.toContain(noise);
+		}
+	});
+});
+
+describe('engine features', () => {
+	test('link text from an attribute, and whole URLs taken as they are', () => {
+		const recipe: Recipe = {
+			id: 'x', name: 'x', triggers: ['https://a.example/'], variable: 'out', root: 'main',
+			links: [{ selector: 'a[aria-label]', href: '{{attr:href}}', text: '{{attr:aria-label}}' }],
+		};
+		const doc = docFrom('<main><p>Fact<a aria-label="Source & Co" href="https://src.example/a?b=1&c=2"></a></p></main>');
+		expect(runRecipe(recipe, doc, 'https://a.example/', toMarkdown)).toBe('Fact[Source & Co](https://src.example/a?b=1&c=2)');
+	});
+
+	test('code blocks keep their code and language, nothing else', () => {
+		const recipe: Recipe = {
+			id: 'x', name: 'x', triggers: ['https://a.example/'], variable: 'out', root: 'main',
+			codeBlocks: [{ selector: '.block', language: '.lang' }],
+		};
+		const doc = docFrom('<main><div class="block"><div class="lang">bash</div><pre><code><span>echo</span> 1</code></pre><button>Copy</button><p>Use with care.</p></div></main>');
+		expect(runRecipe(recipe, doc, 'https://a.example/', toMarkdown)).toBe('```bash\necho 1\n```');
+	});
+
+	test('role="heading" elements become headings', () => {
+		const recipe: Recipe = { id: 'x', name: 'x', triggers: ['https://a.example/'], variable: 'out', root: 'main' };
+		const doc = docFrom('<main><div role="heading" aria-level="4">Section</div><p>Text</p></main>');
+		expect(runRecipe(recipe, doc, 'https://a.example/', toMarkdown)).toBe('#### Section\n\nText');
+	});
+});
